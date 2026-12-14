@@ -102,6 +102,28 @@ beforeAll(async () => {
     ]),
   );
 
+  // Kiro CLI v2 sessions: credits only, so activity without tokens; sub-executions are not prompts
+  put(".kiro/sessions/abc123/sess_k2/session.json", { id: "k2", workspacePaths: [join(HOME, "code", "kiro")], modelId: "claude-sonnet-5.5" });
+  put(
+    ".kiro/sessions/abc123/sess_k2/messages.jsonl",
+    jsonl([
+      { timestamp: T("2026-10-01T10:00:00"), payload: { type: "user", content: "fix the login form" } },
+      { timestamp: T("2026-10-01T10:00:02"), payload: { type: "tool_call", toolName: "execute_bash", args: { command: "make build" } } },
+      { timestamp: T("2026-10-01T10:00:03"), payload: { type: "tool_call", toolName: "str_replace", args: { path: "/x/login.tsx", oldStr: "a", newStr: "b\nc" } } },
+      { timestamp: T("2026-10-01T10:00:04"), payload: { type: "usage_summary", promptTurnSummaries: [{ unit: "credit", usage: 2.5 }] } },
+    ]),
+  );
+  put(".kiro/sessions/abc123/sess_k2/sub-executions/11111111-1111-1111-1111-111111111111.jsonl", jsonl([{ timestamp: T("2026-10-01T10:00:05"), payload: { type: "user", content: "subagent task" } }]));
+  // Kiro CLI v1 sessions
+  put(".kiro/sessions/cli/22222222-2222-2222-2222-222222222222.json", { session_id: "22222222-2222-2222-2222-222222222222", cwd: join(HOME, "code", "kiro") });
+  put(
+    ".kiro/sessions/cli/22222222-2222-2222-2222-222222222222.jsonl",
+    jsonl([
+      { version: "v1", kind: "Prompt", data: { content: [{ kind: "text", data: "write the readme" }], meta: { timestamp: ms("2026-10-02T09:00:00") / 1000 } } },
+      { version: "v1", kind: "AssistantMessage", data: { content: [{ kind: "toolUse", data: { name: "write", input: { command: "create", path: "/x/README.md", content: "# hi" } } }] } },
+    ]),
+  );
+
   // Cline (CLI task store)
   put(".cline/data/tasks/1754000000000/ui_messages.json", [
     { ts: ms("2026-09-01T10:00:00"), type: "say", say: "task", text: "build a todo app" },
@@ -184,10 +206,10 @@ test("claude: dedupes streamed lines, reads prompts, tools, interrupts, slash co
   expect(data.words.interrupts).toBe(1);
   expect(data.words.absolutelyRight).toBe(1);
   expect(data.slash["/clear"]).toBe(1);
-  expect(data.tools.Edit).toBe(4); // Claude Edit + Codex apply_patch + OpenCode edit + Antigravity edit_file
+  expect(data.tools.Edit).toBe(5); // Claude Edit + Codex apply_patch + OpenCode edit + Antigravity edit_file + Kiro str_replace
   expect(data.commands.git).toBe(1);
   expect(data.commands.bun).toBe(2); // Claude + Grok
-  expect(data.languages.TypeScript).toBe(2); // Claude + Antigravity
+  expect(data.languages.TypeScript).toBe(3); // Claude + Antigravity + Kiro
   expect(a.cost).toBeGreaterThan(0);
 });
 
@@ -199,6 +221,15 @@ test("codex: token totals counted once, injected context ignored, patches counte
   expect(a.prompts).toBe(1);
   expect(data.languages.Python).toBe(1);
   expect(data.commands.npm).toBe(1);
+});
+
+test("kiro cli activity is read from both session formats, without tokens", () => {
+  expect(data.agents.kiro.prompts).toBe(2);
+  expect(data.agents.kiro.toolCalls).toBe(3);
+  expect(data.agents.kiro.usage).toMatchObject({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+  expect(data.sessions["kiro:k2"]).toMatchObject({ prompts: 1 });
+  expect(data.sessions["kiro:22222222-2222-2222-2222-222222222222"]).toMatchObject({ prompts: 1 });
+  expect(data.projects["~/code/kiro"]?.agents.kiro).toBe(2);
 });
 
 test("gemini, opencode, copilot, kimi, cline, antigravity, junie and grok are read", () => {
@@ -222,14 +253,14 @@ test("gemini, opencode, copilot, kimi, cline, antigravity, junie and grok are re
 });
 
 test("stats: words, hours, projects and archetype", () => {
-  expect(stats.totals.prompts).toBe(11);
+  expect(stats.totals.prompts).toBe(13);
   expect(stats.words.please).toBeGreaterThanOrEqual(3);
   expect(stats.words.thanks).toBeGreaterThanOrEqual(2);
   expect(stats.words.why).toBe(1);
   expect(stats.hours[23]).toBe(1);
   expect(stats.projects.map((p: any) => p.name)).toContain("app");
-  expect(stats.agents.length).toBe(10);
-  expect(stats.archetype.id).toBe("polite"); // 5 of 11 prompts say please or thanks
+  expect(stats.agents.length).toBe(11);
+  expect(stats.archetype.id).toBe("polite"); // 5 of 13 prompts say please or thanks
   expect(stats.totals.linesAdded).toBeGreaterThan(0);
   // nothing from 2025 leaks in
   expect(stats.days.every((d: any) => d.date.startsWith("2026"))).toBe(true);

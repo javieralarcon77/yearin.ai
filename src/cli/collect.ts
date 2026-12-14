@@ -7,9 +7,9 @@ import type { Provider } from "./providers/types.ts";
 import { claude } from "./providers/claude.ts";
 import { codex } from "./providers/codex.ts";
 import { opencode, kilo } from "./providers/opencode.ts";
-import { amp, antigravity, cline, copilot, cursor, droid, gemini, goose, grok, junie, kiloExt, kimi, openclaw, pi, qwen, roo } from "./providers/more.ts";
+import { amp, antigravity, cline, copilot, cursor, droid, gemini, goose, grok, junie, kiloExt, kimi, kiro, openclaw, pi, qwen, roo } from "./providers/more.ts";
 
-export const PROVIDERS: Provider[] = [claude, codex, antigravity, gemini, opencode, copilot, cursor, junie, grok, amp, droid, qwen, kimi, pi, goose, cline, roo, kilo, kiloExt, openclaw];
+export const PROVIDERS: Provider[] = [claude, codex, antigravity, gemini, opencode, copilot, cursor, junie, grok, amp, droid, qwen, kimi, pi, goose, cline, roo, kilo, kiloExt, openclaw, kiro];
 export const AGENT_NAMES: Record<string, string> = Object.fromEntries(PROVIDERS.map((p) => [p.id, p.name]));
 const byId = new Map(PROVIDERS.map((p) => [p.id, p]));
 

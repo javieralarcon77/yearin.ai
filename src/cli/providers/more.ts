@@ -577,3 +577,55 @@ export const grok: Provider = {
     }
   },
 };
+
+// ─── Kiro CLI (~/.kiro/sessions) ─────────────────────────────────────────────────────
+// Kiro meters credits, not tokens, so only activity is read: prompts, tools, sessions.
+// v2: sessions/<hash>/sess_<id>/messages.jsonl (+ session.json). v1: sessions/cli/<id>.jsonl (+ <id>.json).
+const KIRO_TOOLS: Record<string, string> = { execute_bash: "shell", fs_write: "write", read_files: "read", list_directory: "read", grep_search: "grep", file_search: "glob", code: "search" };
+function kiroTool(c: Collector, name: string, t: number, input: any) {
+  if (input && typeof input === "object" && ("oldStr" in input || "newStr" in input))
+    return c.tool("kiro", "str_replace", t, { path: input.path, old_str: input.oldStr ?? "", new_str: input.newStr ?? "" });
+  c.tool("kiro", KIRO_TOOLS[name] || name, t, input);
+}
+export const kiro: Provider = {
+  id: "kiro",
+  name: "Kiro CLI",
+  discover: (from) =>
+    files("kiro", [home(".kiro", "sessions")], (n, p) => n === "messages.jsonl" || (/^[0-9a-f-]{36}\.jsonl$/i.test(n) && basename(dirname(p)) === "cli"), from, 3),
+  parse(file, c) {
+    if (basename(file) === "messages.jsonl") {
+      const dir = dirname(file);
+      const session = basename(dir).replace(/^sess_/, "");
+      const meta = readJSON(join(dir, "session.json"));
+      const project = projectKey(meta?.workspacePaths?.[0] ?? meta?.rootPaths?.[0]);
+      eachJSONL(file, (e) => {
+        const p = e.payload || {};
+        const t = ts(e.timestamp);
+        if (p.type === "user") {
+          const text = textOf(p.content);
+          if (text && !isInjected(text)) c.prompt("kiro", t, text, { session, project });
+        } else if (p.type === "tool_call") kiroTool(c, p.toolName, t, p.args);
+        else if (p.type === "assistant" && p.operationType !== "Reasoning" && typeof p.content === "string") c.assistantText(p.content, t);
+        else if (p.type === "turn_end" && /cancel|interrupt/i.test(String(p.stopReason))) c.interrupt(t);
+      });
+      return;
+    }
+    const session = basename(file, ".jsonl");
+    const meta = readJSON(file.replace(/\.jsonl$/, ".json"));
+    const project = projectKey(meta?.cwd);
+    let last = ts(meta?.created_at) || 0;
+    eachJSONL(file, (e) => {
+      const d = e.data || {};
+      const blocks = Array.isArray(d.content) ? d.content : [];
+      if (e.kind === "Prompt") {
+        last = ts(d.meta?.timestamp) || last;
+        const text = blocks.filter((b: any) => b?.kind === "text").map((b: any) => String(b.data ?? "")).join("\n");
+        if (text && !isInjected(text)) c.prompt("kiro", last, text, { session, project });
+      } else if (e.kind === "AssistantMessage")
+        for (const b of blocks) {
+          if (b?.kind === "toolUse") kiroTool(c, b.data?.name, last, b.data?.input);
+          else if (b?.kind === "text") c.assistantText(String(b.data ?? ""), last);
+        }
+    });
+  },
+};
